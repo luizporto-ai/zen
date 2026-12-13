@@ -127,7 +127,7 @@ jobs:
           Write-Host "quem abre o cano: $($quem -join ', ')"
           if ($quem.Count -eq 0) { throw "não consegui ler a permissão do cano" }
           foreach ($q in $quem) { if ($q -ne $sid -and $q -ne 'S-1-5-18') { throw "o cano aceita mais alguém: $q" } }
-      - name: o app liga com o modo ligado (lê o hosts) e grava o trecho ao fechar
+      - name: o app abre com o modo ligado (lê o bloco do hosts) sem cair
         run: |
           $env:ZEN_DADOS = "$env:RUNNER_TEMP\dados-ligado"
           $p = Start-Process "$env:ProgramFiles\Zen\Zen.exe" -PassThru
