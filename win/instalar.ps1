@@ -92,7 +92,10 @@ try {
   }
 
   Write-Host "→ abrir junto com o Windows"
-  Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Zen' -Value "`"$Destino\Zen.exe`""
+  # perfil novo pode não ter a chave ainda; New-Item -Force apagaria as entradas dos outros programas, então só cria se faltar
+  $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+  if (-not (Test-Path $run)) { New-Item -Path $run | Out-Null }
+  Set-ItemProperty -Path $run -Name 'Zen' -Value "`"$Destino\Zen.exe`""
   if (-not $SemAbrir) { Start-Process -FilePath (Join-Path $Destino 'Zen.exe') }
 }
 finally {
