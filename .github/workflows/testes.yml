@@ -119,8 +119,13 @@ jobs:
           if ((Pedir 'off') -notlike '2 espere*') { throw "off sem esperar passou" }
           if ((Pedir 'checar x.com') -notlike '2 *') { throw "checar pelo serviço deveria ser recusado" }
           # só o dono e o SYSTEM abrem o cano
-          $acl = [System.IO.Directory]::GetAccessControl('\\.\pipe\zen')
-          $quem = $acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+          # GetAccessControl de pipe só existe no .NET Framework: roda no Windows PowerShell 5.1
+          $verifica = @'
+          ([System.IO.Directory]::GetAccessControl('\\.\pipe\zen')).Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+          '@
+          $quem = @(powershell -NoProfile -Command $verifica)
+          Write-Host "quem abre o cano: $($quem -join ', ')"
+          if ($quem.Count -eq 0) { throw "não consegui ler a permissão do cano" }
           foreach ($q in $quem) { if ($q -ne $sid -and $q -ne 'S-1-5-18') { throw "o cano aceita mais alguém: $q" } }
       - name: o app liga com o modo ligado (lê o hosts) e grava o trecho ao fechar
         run: |
