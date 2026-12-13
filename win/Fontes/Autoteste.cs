@@ -115,8 +115,16 @@ namespace Zen
                     using (var ic = Flor.Icone(cara, lado)) Igual(lado, ic.Width, "ícone " + cara + " " + lado);
 
             Console.WriteLine(string.Format("autoteste: {0} ok, {1} falhas", ok, falhas));
-            if (args.Length > 1) Retratos(args[1], (string)v["historico"]);
-            return falhas == 0 ? 0 : 1;
+            int codigo = falhas == 0 ? 0 : 1;
+            if (args.Length > 1)
+            {
+                try { Retratos(args[1], (string)v["historico"]); }
+                catch (Exception e) { Console.WriteLine("FALHOU retratos: " + e); codigo = 1; }
+            }
+            Console.WriteLine("saindo com " + codigo);
+            Console.Out.Flush();
+            Environment.Exit(codigo);   // sem esperar o resto (ganchos do Windows, timers) desmontar
+            return codigo;
         }
 
         // desenha as telas com um histórico de exemplo, sem tocar no hosts nem no serviço
@@ -147,6 +155,7 @@ namespace Zen
             foreach (var cara in new[] { "foco", "dorme", "duvida", "triste" })
                 using (var bmp = Flor.Imagem(cara, 128)) bmp.Save(Path.Combine(pasta, "zen-" + cara + ".png"), ImageFormat.Png);
             using (var ic = Flor.Icone("foco", 16)) using (var b = ic.ToBitmap()) b.Save(Path.Combine(pasta, "icone-16.png"), ImageFormat.Png);
+            c.foco.Dispose();
         }
     }
 }
