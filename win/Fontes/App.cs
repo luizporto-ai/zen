@@ -51,6 +51,8 @@ namespace Zen
 
         public App()
         {
+            // os eventos do sistema (tela travada, suspensão) chegam na thread da interface, não numa à parte
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             controle = new Controle();
             painel = new Painel(controle);
             painel.CreateControl();

@@ -126,8 +126,9 @@ namespace Zen
             escondidoEm = DateTime.Now;
             pisca.Stop();
             Hide();
-            if (c.tela == Controle.Tela.Certeza) c.IrPara(Controle.Tela.Principal);
-            else c.tela = Controle.Tela.Principal;
+            c.aviso = null;   // o aviso é dito uma vez, como no Linux
+            // fechou no meio da espera: conta como "desisti" (o pedido de desligar sai do hosts)
+            if (c.tela != Controle.Tela.Principal) c.Desistir();
         }
 
         // perto do relógio: no canto da área de trabalho do lado da barra de tarefas

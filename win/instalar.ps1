@@ -27,14 +27,15 @@ function FaseAdmin([string]$sid, [string]$origem) {
   Copy-Item -Force (Join-Path $PSScriptRoot 'desinstalar.ps1') (Join-Path $Destino 'desinstalar.ps1')
 
   Write-Host "→ serviço do Zen (o único que escreve no hosts; só você fala com ele)"
+  # cmdlet e registro, não sc.exe: o PowerShell 5.1 engole as aspas do caminho com espaço ao chamar programa
   $bin = "`"$Destino\ZenServico.exe`" $sid"
+  $descricao = "Zen: tranca os sites que distraem (bloco do Zen no hosts) enquanto o Modo Code está ligado."
   if (Get-Service -Name $Servico -ErrorAction SilentlyContinue) {
-    & sc.exe config $Servico binPath= $bin start= auto | Out-Null
+    Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Services\$Servico" -Name ImagePath -Value $bin
+    Set-Service -Name $Servico -StartupType Automatic
   } else {
-    & sc.exe create $Servico binPath= $bin start= auto DisplayName= "Zen" | Out-Null
+    New-Service -Name $Servico -BinaryPathName $bin -DisplayName 'Zen' -Description $descricao -StartupType Automatic | Out-Null
   }
-  if ($LASTEXITCODE -ne 0) { throw "não consegui registrar o serviço (sc.exe $LASTEXITCODE)" }
-  & sc.exe description $Servico "Zen: tranca os sites que distraem (bloco do Zen no hosts) enquanto o Modo Code está ligado." | Out-Null
   & sc.exe failure $Servico reset= 86400 actions= restart/5000/restart/5000/restart/30000 | Out-Null
   Start-Service -Name $Servico
   (Get-Service -Name $Servico).WaitForStatus('Running', '00:00:15')

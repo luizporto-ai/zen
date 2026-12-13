@@ -31,12 +31,22 @@ Também se repetem, em todo sistema:
 | | Linux (GNOME) | Windows | macOS |
 |---|---|---|---|
 | Onde mora | Barra de cima | Área de notificação (nasce escondida no "^") | Barra de menus (pode sumir atrás do notch) |
-| Ajudante com privilégio | `pkexec` + polkit | Serviço do Windows + named pipe | **Feito:** o mesmo script do Linux em `/Library/PrivilegedHelperTools` + regra do `sudo` (o estudo previa daemon via `SMAppService` + XPC) |
-| Precisa de assinatura? | Não | **Sim.** O Smart App Control bloqueia app sem assinatura (SignPath é grátis pra open source) | **Não**, porque o app é compilado no próprio Mac pelo `./instalar.sh` (o estudo previa Developer ID pago) |
+| Ajudante com privilégio | `pkexec` + polkit | **Feito:** serviço do Windows (LocalSystem) + named pipe só do dono | **Feito:** o mesmo script do Linux em `/Library/PrivilegedHelperTools` + regra do `sudo` (o estudo previa daemon via `SMAppService` + XPC) |
+| Precisa de assinatura? | Não | **Não**, porque o app é compilado no próprio PC com o `csc.exe` do .NET Framework 4.8. Só o Smart App Control em modo de bloqueio barra (o instalador confere e avisa) | **Não**, porque o app é compilado no próprio Mac pelo `./instalar.sh` (o estudo previa Developer ID pago) |
 | Política do navegador | Arquivo JSON | Só se o teste mostrar que precisa | Só se o teste mostrar que precisa |
 | Saber o título da aba | Não precisa mais: com o Modo Code ligado, tudo conta | Não precisa | Não precisa (e por isso o Mac não pede permissão nenhuma) |
 | "Ficou parado" | Por evento | Consulta periódica | Consulta periódica |
 | Maior furo conhecido | `sudo` no terminal | Defender restaurar o hosts / VPN com DNS próprio | Safari com Private Relay (a testar) |
+
+## O que foi feito no Windows (13/12/2026, beta)
+
+- **App de bandeja em C# 5 (WinForms)**, compilado no próprio PC pelo `instalar.cmd` com o `csc.exe` que já vem no Windows. Sem SDK, sem baixar binário. Código em [`win/Fontes/`](../../win/Fontes/).
+- **O núcleo foi portado pra C#** (não há motor JS garantido em todo Windows). Pra não divergir, `scripts/vetores.mjs` gera `testes/vetores.json` com a conta do JS, e o `ZenAutoteste.exe` confere no CI que o C# dá exatamente o mesmo (stats, trechos, hosts, config).
+- **Serviço do Windows** é o único que escreve no hosts. O app fala com ele por named pipe que só o usuário que instalou (e o SYSTEM) abre. A espera de 60 s e o "ligado só acrescenta" moram no ajudante, dentro do serviço. Se o Defender ou alguém limpar o hosts com o modo ligado, o serviço regrava (no máximo 3 vezes em 10 min).
+- **Sinais:** janela em foco por `SetWinEventHook`, parado por `GetLastInputInfo` a cada 15 s (só com o modo ligado), tela travada e suspensão pelos eventos do sistema, e retrato gravado no `WM_QUERYENDSESSION`.
+- **Painel desenhado à mão (GDI+)**, igual ao do Linux e do Mac. O CI desenha cada tela em PNG (artefato `retratos-windows-*`).
+- **Como é testado sem Windows:** em Windows Server 2022 e 2025, a cada mudança: compila sem nenhum aviso, confere o núcleo, passa o ajudante nos mesmos testes do python, bloqueia de verdade (`instagram.com` → `0.0.0.0`), **instala pelo `instalar.cmd`**, abre o app, fala com o serviço pelo cano, simula o antivírus limpando o hosts, confere a permissão do cano e **desinstala** conferindo que não sobrou nada.
+- **O que o CI não reproduz:** o Smart App Control (não existe no Windows Server) e o ícone na bandeja de um Windows 11 de verdade. Por isso é beta.
 
 ## O que foi feito no Mac (09/12/2026)
 
