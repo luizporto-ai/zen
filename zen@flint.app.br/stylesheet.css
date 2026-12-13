@@ -1,0 +1,63 @@
+/* Zen — visual dark: #0d0d0e, superfícies #141416/#1b1b1d, coral #FF6B4A */
+
+.vf-barra { spacing: 6px; }
+.vf-barra-tempo { font-weight: 600; font-size: 12px; }
+
+.vf-popup { -arrow-background-color: #0d0d0e; -arrow-border-radius: 26px; }
+.vf-popup .popup-menu-content {
+  background-color: #0d0d0e;
+  border-radius: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.6);
+  padding: 6px;
+}
+.vf-item, .vf-item:hover, .vf-item:focus, .vf-item:active { background-color: transparent; padding: 10px; }
+
+.vf-corpo { width: 290px; spacing: 12px; font-family: "DM Sans", Cantarell, sans-serif; color: #ffffff; }
+.vf-cabeca { spacing: 12px; }
+.vf-nome { font-family: "Bricolage Grotesque", Cantarell, sans-serif; font-weight: 800; font-size: 18px; }
+.vf-sub, .vf-rotulo { color: #888888; font-size: 12px; }
+.vf-fala { background-color: #141416; border-radius: 18px 18px 18px 6px; padding: 11px 13px; color: #e8e8e8; font-size: 13.5px; }
+
+.vf-botao { border-radius: 18px; padding: 13px 15px; font-weight: 600; font-size: 14px; }
+.vf-on { background-color: #FF6B4A; color: #1a0a05; }
+.vf-on:hover { background-color: #ff7d5f; }
+.vf-off { background-color: #1b1b1d; color: #ffffff; }
+.vf-off:hover { background-color: #232326; }
+.vf-sw { width: 42px; height: 24px; border-radius: 12px; padding: 3px; background-color: rgba(0, 0, 0, 0.25); }
+.vf-off .vf-sw { background-color: #3a3a3c; }
+.vf-sw-bola { width: 18px; height: 18px; border-radius: 9px; background-color: #ffffff; }
+
+.vf-abas { background-color: #141416; border-radius: 14px; padding: 3px; spacing: 4px; }
+.vf-aba { border-radius: 11px; padding: 6px 0; font-size: 12px; color: #888888; }
+.vf-aba:hover { color: #ffffff; }
+.vf-aba-ativa { background-color: #1b1b1d; color: #ffffff; font-weight: 600; }
+
+.vf-cartoes { spacing: 8px; }
+.vf-cartao { background-color: #141416; border-radius: 16px; padding: 10px 12px; }
+.vf-numero { font-family: "Bricolage Grotesque", Cantarell, sans-serif; font-weight: 800; font-size: 22px; }
+
+.vf-dois { spacing: 8px; }
+.vf-bt { border-radius: 16px; padding: 12px; font-weight: 600; }
+.vf-fantasma { background-color: #1b1b1d; color: #ffffff; }
+.vf-fantasma:hover { background-color: #232326; }
+.vf-apagado { color: #666666; }
+.vf-cheio { background-color: #ffffff; color: #0a0a0a; }
+.vf-cheio:hover { background-color: #e8e8e8; }
+
+.vf-stats { spacing: 10px; }
+.vf-barras { height: 96px; spacing: 4px; }
+.vf-barra-col { background-color: #1b1b1d; border-radius: 5px 5px 2px 2px; }
+.vf-barra-alta { background-color: #FF6B4A; }
+.vf-barra-rotulo { color: #666666; font-size: 10px; margin-top: 4px; }
+.vf-app-linha { border-bottom: 1px solid #1b1b1d; padding: 6px 2px; }
+.vf-app { color: #cccccc; font-size: 12.5px; }
+.vf-app-tempo { color: #ffffff; font-weight: 600; font-size: 12.5px; }
+
+.vf-lista { max-height: 180px; }
+.vf-site { padding: 6px 4px; border-bottom: 1px solid #1b1b1d; font-size: 13px; }
+.vf-site-x { color: #888888; padding: 0 8px; border-radius: 8px; }
+.vf-site-x:hover { color: #FF6B4A; }
+.vf-entrada { margin-top: 8px; background-color: #141416; border: 1px solid #2a2a2d; border-radius: 14px; padding: 9px 12px; color: #ffffff; caret-color: #FF6B4A; }
+.vf-entrada:focus { border-color: #FF6B4A; }
+.vf-dica { color: #888888; font-size: 11.5px; margin-top: 6px; }

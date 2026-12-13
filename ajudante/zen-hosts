@@ -1,0 +1,257 @@
+#!/usr/bin/python3 -I
+# Ajudante root do Zen: escreve ou apaga SÓ o bloco do Zen no /etc/hosts.
+# Uso (root, via pkexec no Linux ou sudo no Mac):
+#                   zen-hosts on <domínio>... | pedir-off | off | status
+#      (sem root):  zen-hosts checar <domínio>...
+# Desligar tem atrito aqui dentro, não só na interface: o "off" só vale entre 55 s e 10 min
+# depois de um "pedir-off". Quem chama o ajudante direto também espera.
+# Cada domínio é validado; o resto do arquivo nunca é tocado; a escrita é atômica.
+# Domínio que mantém o sistema seguro (atualização, certificado, horário, antivírus) nunca é
+# bloqueado, venha o pedido de onde vier: quem chama o pkexec pode ser qualquer programa do usuário.
+import fcntl
+import glob
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+# variáveis só pra teste: rodando como root valem os caminhos reais, mesmo se um sudo mal configurado passar o ambiente
+TESTE = os.geteuid() != 0
+HOSTS = os.environ.get('ZEN_HOSTS', '/etc/hosts') if TESTE else '/etc/hosts'
+TRAVA = HOSTS + '.zen-trava' if TESTE else '/var/run/zen-hosts.lock'
+INICIO = '# >>> zen'
+FIM = '# <<< zen'
+HOST = re.compile(r'^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$')
+MAXIMO = 1000
+PEDIDO = '# zen pedido '
+ESPERA = 55      # a interface conta 60 s; a folga cobre o atraso do pkexec/sudo pra gravar o pedido
+VALIDADE = 600   # pedido esquecido não serve de passe livre depois
+FONTES = os.environ.get('ZEN_FONTES') if TESTE else None
+
+# protegido = igual a um destes ou terminando em .um-destes (o hosts não tem curinga, o perigo
+# são nomes como security.ubuntu.com). Ordem: o primeiro que bater dá o motivo.
+PROTEGIDOS = {
+    'atualização do Linux': [
+        'ubuntu.com', 'canonical.com', 'launchpad.net', 'launchpadcontent.net', 'snapcraft.io',
+        'snapcraftcontent.com', 'debian.org', 'fedoraproject.org', 'archlinux.org', 'kernel.org',
+        'gnome.org', 'flathub.org', 'fwupd.org', 'linuxmint.com', 'pop-os.org', 'system76.com',
+    ],
+    'atualização do Windows': [
+        'microsoft.com', 'windows.com', 'windowsupdate.com', 'microsoftonline.com', 'msftconnecttest.com',
+        'msftncsi.com', 'windows.net', 'delivery.mp.microsoft.com',
+    ],
+    'atualização da Apple': ['apple.com', 'cdn-apple.com', 'apple-cloudkit.com', 'mzstatic.com'],
+    'atualização do navegador': [
+        'mozilla.org', 'mozilla.net', 'mozilla.com', 'gvt1.com', 'gvt2.com', 'dl.google.com',
+        'update.googleapis.com', 'tools.google.com', 'clients2.google.com', 'edge.microsoft.com',
+        'bravesoftware.com', 'brave.com', 'vivaldi.com', 'opera.com',
+    ],
+    'certificado de segurança (HTTPS)': [
+        'letsencrypt.org', 'lencr.org', 'digicert.com', 'sectigo.com', 'comodoca.com', 'usertrust.com',
+        'globalsign.com', 'globalsign.net', 'entrust.net', 'identrust.com', 'godaddy.com', 'pki.goog',
+        'gstatic.com', 'googleapis.com', 'amazontrust.com', 'ssl.com', 'certum.pl',
+    ],
+    'relógio do sistema': ['ntp.org', 'time.google.com', 'time.cloudflare.com', 'nist.gov'],
+    'antivírus': [
+        'clamav.net', 'avast.com', 'avg.com', 'avira.com', 'kaspersky.com', 'kaspersky-labs.com',
+        'eset.com', 'bitdefender.com', 'bitdefender.net', 'malwarebytes.com', 'norton.com',
+        'nortonlifelock.com', 'mcafee.com', 'sophos.com', 'trendmicro.com', 'crowdstrike.com',
+        'sentinelone.net', 'f-secure.com', 'withsecure.com', 'emsisoft.com', 'virustotal.com',
+    ],
+}
+
+
+def agora():
+    v = os.environ.get('ZEN_AGORA') if TESTE else None
+    return int(v) if v else int(time.time())
+
+
+def ler():
+    with open(HOSTS, encoding='utf-8') as f:
+        return f.read()
+
+
+def sem_bloco(texto):
+    saida, dentro = [], False
+    for linha in texto.splitlines():
+        s = linha.strip()
+        if s == INICIO:
+            dentro = True
+            continue
+        if dentro:
+            if s == FIM:
+                dentro = False
+                continue
+            if s == '' or s.startswith('0.0.0.0 ') or s.startswith(':: ') or s.startswith(PEDIDO):
+                continue
+            dentro = False  # bloco sem fim: o que vem depois não é nosso
+        saida.append(linha)
+    while saida and saida[-1].strip() == '':
+        saida.pop()
+    return '\n'.join(saida) + '\n'
+
+
+def com_bloco(texto, dominios, pedido=None):
+    linhas = [INICIO] + ([f'{PEDIDO}{pedido}'] if pedido is not None else [])
+    linhas += [f'{ip} {d}' for d in dominios for ip in ('0.0.0.0', '::')] + [FIM]
+    return sem_bloco(texto) + '\n' + '\n'.join(linhas) + '\n'
+
+
+def bloco(texto):
+    """(domínios, pedido) do bloco atual, ou None se não há bloco inteiro."""
+    dominios, pedido, dentro = [], None, False
+    for linha in texto.splitlines():
+        s = linha.strip()
+        if s == INICIO:
+            dentro = True
+            continue
+        if not dentro:
+            continue
+        if s == FIM:
+            return dominios, pedido
+        if s.startswith(PEDIDO):
+            try:
+                pedido = int(s[len(PEDIDO):])
+            except ValueError:
+                pedido = None
+        elif s.startswith('0.0.0.0 '):
+            dominios.append(s.split()[1])
+        elif s and not s.startswith(':: '):
+            break
+    return None  # sem bloco, ou bloco sem fim (quebrado): não conta como Modo Code ligado
+
+
+def gravar(texto):
+    st = os.stat(HOSTS)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(HOSTS)), prefix='.hosts-zen-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            f.write(texto)
+        os.chmod(tmp, st.st_mode & 0o777)
+        try:
+            os.chown(tmp, st.st_uid, st.st_gid)
+        except PermissionError:
+            pass
+        os.replace(tmp, HOSTS)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+    limpar_cache_dns()
+
+
+def limpar_cache_dns():
+    # o macOS guarda respostas de DNS: sem isso o site bloqueado continua abrindo por um tempo
+    if sys.platform == 'darwin' and HOSTS == '/etc/hosts':
+        for cmd in (['/usr/bin/dscacheutil', '-flushcache'], ['/usr/bin/killall', '-HUP', 'mDNSResponder']):
+            subprocess.run(cmd, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def fontes_do_sistema():
+    """Hosts dos repositórios que este PC usa pra se atualizar: apt, flatpak e fwupd.
+    Lido na hora, então um repositório instalado amanhã já nasce protegido."""
+    if FONTES:
+        arquivos = glob.glob(os.path.join(FONTES, '**', '*'), recursive=True)
+    else:
+        arquivos = (['/etc/apt/sources.list'] + glob.glob('/etc/apt/sources.list.d/*')
+                    + glob.glob('/etc/fwupd/remotes.d/*.conf') + ['/var/lib/flatpak/repo/config']
+                    + glob.glob('/etc/flatpak/remotes.d/*'))
+    hosts = set()
+    for a in arquivos:
+        try:
+            with open(a, encoding='utf-8', errors='replace') as f:
+                hosts.update(m.lower() for m in re.findall(r'https?://([A-Za-z0-9.-]+)', f.read()))
+        except OSError:
+            continue  # arquivo sumiu ou é pasta: segue com os outros
+    return hosts
+
+
+def protecao(d, fontes):
+    """Motivo pra não bloquear d, ou None se pode."""
+    cobre = lambda p: d == p or d.endswith('.' + p)
+    for motivo, lista in PROTEGIDOS.items():
+        if any(cobre(p) for p in lista):
+            return motivo
+    if any(cobre(p) for p in fontes):
+        return 'repositório de atualização deste PC'
+    return None
+
+
+def recusa(msg):
+    print(msg, file=sys.stderr)
+    sys.exit(2)
+
+
+def main(args):
+    if not args:
+        recusa('uso: zen-hosts on <domínio>... | pedir-off | off | status | checar <domínio>...')
+    cmd, resto = args[0], args[1:]
+    if cmd == 'status':
+        print('on' if any(l.strip() == INICIO for l in ler().splitlines()) else 'off')
+    elif cmd == 'pedir-off':
+        texto = ler()
+        atual = bloco(texto)
+        if atual is None:
+            recusa('o Modo Code não está ligado')
+        gravar(com_bloco(texto, atual[0], pedido=agora()))
+        print('ok')
+    elif cmd == 'off':
+        texto = ler()
+        atual = bloco(texto)
+        if atual is not None:  # desligado já: off não faz mal e limpa resto de bloco quebrado
+            pedido = atual[1]
+            if pedido is None:
+                recusa('peça antes com pedir-off (o Zen espera 60 s)')
+            passou = agora() - pedido
+            if passou < ESPERA:
+                recusa(f'espere {ESPERA - passou}s')
+            if passou > VALIDADE:
+                recusa('o pedido venceu, peça de novo com pedir-off')
+        gravar(sem_bloco(texto))
+        print('ok')
+    elif cmd in ('on', 'checar'):
+        dominios = []
+        for d in resto:
+            d = d.lower()
+            if not HOST.fullmatch(d):  # fullmatch: o $ do match aceitaria um \n no fim
+                recusa(f'domínio inválido: {d!r}')
+            if d not in dominios:
+                dominios.append(d)
+        if not dominios or len(dominios) > MAXIMO:
+            recusa('passe de 1 a 1000 domínios')
+        fontes = fontes_do_sistema()
+        if cmd == 'checar':
+            for d in dominios:
+                motivo = protecao(d, fontes)
+                print(f'protegido {d} {motivo}' if motivo else f'livre {d}')
+            return
+        # um protegido na lista não derruba o Modo Code inteiro: ele fica de fora e o resto bloqueia
+        livres = []
+        for d in dominios:
+            motivo = protecao(d, fontes)
+            if motivo:
+                print(f'ignorado {d}: {motivo}', file=sys.stderr)
+            else:
+                livres.append(d)
+        if not livres:
+            recusa('nenhum domínio pode ser bloqueado: todos mantêm o sistema seguro')
+        texto = ler()
+        atual = bloco(texto)
+        if atual is not None:
+            # ligado: encolher a lista também solta site, então só com pedido válido (o mesmo atrito do off).
+            # Sem pedido, o on só acrescenta; e grava sem o pedido, que é o "desisti, volto" do Zen.
+            pedido = atual[1]
+            if pedido is None or not ESPERA <= agora() - pedido <= VALIDADE:
+                livres += [d for d in atual[0] if d not in livres]
+        gravar(com_bloco(texto, livres[:MAXIMO]))
+        print('ok')
+    else:
+        recusa(f'comando desconhecido: {cmd!r}')
+
+
+if __name__ == '__main__':
+    with open(TRAVA, 'a') as trava:  # o app pode chamar on e off quase juntos: um de cada vez
+        fcntl.flock(trava, fcntl.LOCK_EX)
+        main(sys.argv[1:])

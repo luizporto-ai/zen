@@ -1,0 +1,12 @@
+{
+  "name": "zen",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "TZ=America/Sao_Paulo node --test 'testes/*.test.js'",
+    "check": "for f in zen@flint.app.br/*.js zen@flint.app.br/nucleo/*.js scripts/*.mjs mac/Recursos/nucleo.js; do node --check \"$f\" || exit 1; done && echo sintaxe ok",
+    "pacote": "node scripts/empacotar-nucleo.mjs",
+    "vetores": "TZ=America/Sao_Paulo node scripts/vetores.mjs"
+  }
+}

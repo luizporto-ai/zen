@@ -1,0 +1,271 @@
+name: testes
+on: [push, pull_request]
+jobs:
+  testes:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm test
+      - run: npm run check
+
+  # Windows (beta): compila com o csc do próprio Windows, confere o núcleo contra os vetores do JS, desenha as telas,
+  # passa o ajudante nos MESMOS testes do python e instala/desinstala de verdade.
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: compila com o csc do .NET Framework (C# 5, sem SDK), sem nenhum aviso
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File win\build.ps1 "$env:RUNNER_TEMP\zen" -Testes | Tee-Object "$env:RUNNER_TEMP\build.log"
+          if ($LASTEXITCODE -ne 0) { throw "build falhou" }
+          if (Select-String -Path "$env:RUNNER_TEMP\build.log" -Pattern 'warning CS' -Quiet) { throw "o compilador deu aviso" }
+          Get-ChildItem "$env:RUNNER_TEMP\zen"
+      - name: núcleo em C# igual ao do JS (mesmo fuso dos vetores) + retratos das telas
+        run: |
+          tzutil /s "E. South America Standard Time"
+          $env:ZEN_DADOS = "$env:RUNNER_TEMP\dados-teste"
+          & "$env:RUNNER_TEMP\zen\ZenAutoteste.exe" testes\vetores.json "$env:RUNNER_TEMP\retratos"
+          if ($LASTEXITCODE -ne 0) { throw "autoteste falhou" }
+      - name: mesmos testes do ajudante, agora contra o .exe
+        env:
+          ZEN_AJUDANTE: ${{ runner.temp }}\zen\zen-hosts.exe
+        run: node --test testes/ajudante.test.js
+      - name: núcleo
+        run: npm test
+      - name: bloqueio de verdade no hosts do Windows
+        run: |
+          $H = "$env:RUNNER_TEMP\zen\zen-hosts.exe"
+          $hosts = "$env:WINDIR\System32\drivers\etc\hosts"
+          & $H on instagram.com www.instagram.com microsoft.com
+          if ($LASTEXITCODE -ne 0) { throw "on falhou" }
+          if (Select-String -Path $hosts -Pattern '0.0.0.0 microsoft.com' -Quiet) { throw "bloqueou a Microsoft" }
+          $ip = (Resolve-DnsName instagram.com -Type A -ErrorAction Stop | Where-Object IPAddress | Select-Object -First 1).IPAddress
+          Write-Host "instagram.com -> $ip"
+          if ($ip -ne '0.0.0.0') { throw "o Windows não respeitou o hosts" }
+          & $H off; if ($LASTEXITCODE -eq 0) { throw "off sem pedido passou" }
+          & $H pedir-off; if ($LASTEXITCODE -ne 0) { throw "pedir-off falhou" }
+          Start-Sleep 56
+          & $H off; if ($LASTEXITCODE -ne 0) { throw "off falhou depois da espera" }
+          if (Select-String -Path $hosts -Pattern '# >>> zen' -Quiet) { throw "sobrou bloco no hosts" }
+          $bytes = [IO.File]::ReadAllBytes($hosts)
+          if ($bytes[0] -eq 0xEF) { throw "gravou BOM no hosts" }
+      - name: instalador de verdade (instalar.cmd)
+        run: |
+          cmd /c instalar.cmd -SemAbrir
+          if ($LASTEXITCODE -ne 0) { throw "instalar.cmd falhou ($LASTEXITCODE)" }
+          $dest = "$env:ProgramFiles\Zen"
+          foreach ($a in 'Zen.exe', 'ZenServico.exe', 'zen-hosts.exe', 'desinstalar.ps1') { if (-not (Test-Path "$dest\$a")) { throw "faltou $a" } }
+          if ((Get-Service Zen).Status -ne 'Running') { throw "o serviço não está rodando" }
+          (Get-CimInstance Win32_Service -Filter "Name='Zen'") | Format-List Name, StartMode, StartName, PathName | Out-Host
+          $run = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').Zen
+          if ($run -ne "`"$dest\Zen.exe`"") { throw "abrir junto com o Windows errado: $run" }
+          if (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Zen')) { throw "não apareceu em Aplicativos" }
+          cmd /c instalar.cmd -SemAbrir   # rodar de novo (atualizar) é seguro
+          if ($LASTEXITCODE -ne 0) { throw "reinstalar falhou" }
+          if ((Get-Service Zen).Status -ne 'Running') { throw "o serviço não voltou depois de reinstalar" }
+      - name: o app sobe, fica de pé e não deixa abrir dois
+        run: |
+          $env:ZEN_DADOS = "$env:RUNNER_TEMP\dados-app"
+          $p = Start-Process "$env:ProgramFiles\Zen\Zen.exe" -PassThru
+          Start-Sleep 10
+          if ($p.HasExited) { Get-Content "$env:ZEN_DADOS\erros.log" -ErrorAction SilentlyContinue; throw "o app caiu (saiu com $($p.ExitCode))" }
+          $p2 = Start-Process "$env:ProgramFiles\Zen\Zen.exe" -PassThru
+          Start-Sleep 3
+          if (-not $p2.HasExited) { throw "abriu duas vezes" }
+          Get-ChildItem $env:ZEN_DADOS | Out-Host
+          if (-not (Test-Path "$env:ZEN_DADOS\config.json")) { throw "não gravou o config.json" }
+          if (Test-Path "$env:ZEN_DADOS\erros.log") { Get-Content "$env:ZEN_DADOS\erros.log"; throw "o app registrou erro" }
+          $p.WorkingSet64 / 1MB | ForEach-Object { Write-Host ("memória do app: {0:N1} MB" -f $_) }
+          Stop-Process -Id $p.Id
+      - name: o serviço instalado, pelo cano
+        run: |
+          $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          function Pedir($linha) {
+            $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', 'zen', [System.IO.Pipes.PipeDirection]::InOut)
+            $c.Connect(5000)
+            $w = New-Object System.IO.StreamWriter($c); $w.AutoFlush = $true; $w.WriteLine($linha)
+            $r = (New-Object System.IO.StreamReader($c)).ReadLine(); $c.Dispose()
+            Write-Host "$linha -> $r"; return $r
+          }
+          $hosts = "$env:WINDIR\System32\drivers\etc\hosts"
+          if ((Pedir 'on instagram.com www.instagram.com') -ne '0 ok') { throw "on pelo serviço falhou" }
+          $ip = (Resolve-DnsName instagram.com -Type A | Where-Object IPAddress | Select-Object -First 1).IPAddress
+          if ($ip -ne '0.0.0.0') { throw "não trancou: $ip" }
+          if ((Pedir 'on example.com') -ne '0 ok') { throw "on de acréscimo falhou" }
+          if (-not (Select-String -Path $hosts -Pattern '^0.0.0.0 instagram.com$' -Quiet)) { throw "on com outro site soltou o instagram" }
+          # simula o Defender restaurando o hosts padrão
+          $limpo = (Get-Content $hosts | Where-Object { $_ -notmatch '# >>> zen|# <<< zen|# zen pedido|^0\.0\.0\.0 |^:: ' }) -join "`r`n"
+          [IO.File]::WriteAllText($hosts, $limpo + "`r`n")
+          Start-Sleep 5
+          if (-not (Select-String -Path $hosts -Pattern '^0.0.0.0 instagram.com$' -Quiet)) { throw "o serviço não regravou o bloco" }
+          Write-Host "bloco regravado pelo serviço"
+          if ((Pedir 'off') -notlike '2 peça antes*') { throw "off sem pedido passou" }
+          if ((Pedir 'pedir-off') -ne '0 ok') { throw "pedir-off falhou" }
+          if ((Pedir 'off') -notlike '2 espere*') { throw "off sem esperar passou" }
+          if ((Pedir 'checar x.com') -notlike '2 *') { throw "checar pelo serviço deveria ser recusado" }
+          # só o dono e o SYSTEM abrem o cano
+          $acl = [System.IO.Directory]::GetAccessControl('\\.\pipe\zen')
+          $quem = $acl.Access | ForEach-Object { $_.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+          foreach ($q in $quem) { if ($q -ne $sid -and $q -ne 'S-1-5-18') { throw "o cano aceita mais alguém: $q" } }
+      - name: o app liga com o modo ligado (lê o hosts) e grava o trecho ao fechar
+        run: |
+          $env:ZEN_DADOS = "$env:RUNNER_TEMP\dados-ligado"
+          $p = Start-Process "$env:ProgramFiles\Zen\Zen.exe" -PassThru
+          Start-Sleep 8
+          if ($p.HasExited) { throw "o app caiu com o modo ligado" }
+          Stop-Process -Id $p.Id
+          Get-ChildItem $env:ZEN_DADOS | Out-Host
+      - name: desinstalador deixa o Windows limpo (com o bloco ainda lá)
+        run: |
+          cmd /c desinstalar.cmd
+          if ($LASTEXITCODE -ne 0) { throw "desinstalar.cmd falhou" }
+          if (Get-Service Zen -ErrorAction SilentlyContinue) { throw "o serviço ficou" }
+          if (Test-Path "$env:ProgramFiles\Zen") { throw "a pasta do Program Files ficou" }
+          if ((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction SilentlyContinue).Zen) { throw "ficou no abrir junto" }
+          if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Zen') { throw "ficou em Aplicativos" }
+          $hosts = "$env:WINDIR\System32\drivers\etc\hosts"
+          if (Select-String -Path $hosts -Pattern '# >>> zen|0.0.0.0 instagram.com' -Quiet) { throw "o bloco ficou no hosts" }
+          if (Select-String -Path $hosts -Pattern 'localhost|Copyright' -Quiet) { Write-Host "resto do hosts intacto" } else { throw "o desinstalar mexeu no resto do hosts" }
+          $ip = (Resolve-DnsName instagram.com -Type A | Where-Object IPAddress | Select-Object -First 1).IPAddress
+          if ($ip -eq '0.0.0.0') { throw "instagram continua trancado" }
+      - name: retratos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: retratos-${{ matrix.os }}
+          path: ${{ runner.temp }}/retratos
+          if-no-files-found: ignore
+
+  # Sem Mac na mão: aqui o app é compilado, assinado e conferido de verdade num Mac do GitHub.
+  # O visual sai em PNG nos artefatos (retratos); o resto do visual é o checklist de docs/estudos/macos-visual.md.
+  mac:
+    # Mac no GitHub Actions só é grátis em repositório público
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: python do sistema (o ajudante roda com ele)
+        run: /usr/bin/python3 --version
+      - name: testes do núcleo e do ajudante (com o python do Mac)
+        run: npm test
+      - name: compila o app como o instalar.sh faz
+        run: bash mac/build.sh "$RUNNER_TEMP"
+      - name: assinatura do pacote
+        run: codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/Zen.app"
+      - name: autoteste (e retratos das telas)
+        run: ZEN_PRINTS="$RUNNER_TEMP/retratos" "$RUNNER_TEMP/Zen.app/Contents/MacOS/Zen" --autoteste
+      - name: o app sobe e fica de pé por 10 s
+        run: |
+          export ZEN_DADOS="$RUNNER_TEMP/dados"
+          "$RUNNER_TEMP/Zen.app/Contents/MacOS/Zen" > "$RUNNER_TEMP/app.log" 2>&1 &
+          PID=$!
+          sleep 10
+          if ! kill -0 "$PID"; then echo "caiu:"; cat "$RUNNER_TEMP/app.log"; exit 1; fi
+          kill "$PID"
+          ls -la "$ZEN_DADOS"
+      - name: print real da tela com o painel aberto
+        continue-on-error: true   # o print depende de permissão de gravação de tela do runner
+        run: |
+          mkdir -p "$RUNNER_TEMP/retratos"
+          for aba in foco stats bloqueios; do
+            ZEN_DADOS="$RUNNER_TEMP/dados" ZEN_ABRIR=$aba "$RUNNER_TEMP/Zen.app/Contents/MacOS/Zen" &
+            PID=$!
+            sleep 5
+            screencapture -x "$RUNNER_TEMP/retratos/tela-$aba.png" || echo "screencapture falhou"
+            kill "$PID" 2>/dev/null || true
+            sleep 1
+          done
+      - name: build de novo sem mudança não recompila
+        run: bash mac/build.sh "$RUNNER_TEMP" | grep -q "já está na versão"
+      - name: scripts do instalador
+        run: |
+          bash -n mac/instalar-mac.sh
+          bash -n mac/desinstalar-mac.sh
+          bash -n instalar.sh
+          bash -n desinstalar.sh
+          printf '%s ALL=(root) NOPASSWD: /Library/PrivilegedHelperTools/zen-hosts\n' "$(id -un)" > "$RUNNER_TEMP/zen.sudoers"
+          visudo -cf "$RUNNER_TEMP/zen.sudoers"
+          sudo grep -Eq '^[#@]includedir /private/etc/sudoers.d' /etc/sudoers
+      # O runner tem sudo sem senha: dá pra rodar o instalador de verdade, de ponta a ponta.
+      - name: instalador de verdade
+        run: |
+          ./instalar.sh
+          sleep 4
+          pgrep -x Zen || { echo "o LaunchAgent não abriu o app"; exit 1; }
+          ls -la /Library/PrivilegedHelperTools/zen-hosts /etc/sudoers.d/zen "$HOME/Library/LaunchAgents/br.app.flint.zen.plist"
+          stat -f '%Su:%Sg %Lp' /Library/PrivilegedHelperTools/zen-hosts | grep -qx 'root:wheel 755'
+          sudo stat -f '%Su:%Sg %Lp' /etc/sudoers.d/zen | grep -qx 'root:wheel 440'
+          # o runner já tem sudo sem senha pra tudo: o que prova a regra é ela aparecer no sudo -l
+          sudo -l -U "$(id -un)" | grep -q 'NOPASSWD: /Library/PrivilegedHelperTools/zen-hosts'
+          head -1 /Library/PrivilegedHelperTools/zen-hosts | grep -qx '#!/Library/Developer/CommandLineTools/usr/bin/python3 -I'
+          sudo -n /Library/PrivilegedHelperTools/zen-hosts status
+          ./instalar.sh | grep -q "já está na versão"   # rodar de novo é seguro
+      - name: bloqueio de verdade no /etc/hosts
+        run: |
+          H=/Library/PrivilegedHelperTools/zen-hosts
+          sudo -n "$H" on instagram.com www.instagram.com apple.com
+          grep -q '^0.0.0.0 instagram.com$' /etc/hosts
+          if grep -q '0.0.0.0 apple.com' /etc/hosts; then echo "bloqueou atualização da Apple"; exit 1; fi
+          dscacheutil -q host -a name instagram.com | tee "$RUNNER_TEMP/dns.txt"
+          grep -q '0.0.0.0' "$RUNNER_TEMP/dns.txt"
+          if curl -sS --max-time 5 -o /dev/null https://instagram.com; then echo "o instagram abriu"; exit 1; fi
+          if sudo -n "$H" off; then echo "off sem pedido passou"; exit 1; fi
+          sudo -n "$H" on example.com
+          grep -q '^0.0.0.0 instagram.com$' /etc/hosts || { echo "on com outro site soltou o instagram"; exit 1; }
+      - name: print com o Modo Code ligado
+        continue-on-error: true
+        run: |
+          launchctl bootout "gui/$(id -u)/br.app.flint.zen" || true
+          sleep 1
+          ZEN_ABRIR=foco "$HOME/Applications/Zen.app/Contents/MacOS/Zen" &
+          PID=$!
+          sleep 5
+          screencapture -x "$RUNNER_TEMP/retratos/tela-ligado.png"
+          kill "$PID" || true
+      - name: desligar respeita a espera de 55 s
+        run: |
+          H=/Library/PrivilegedHelperTools/zen-hosts
+          sudo -n "$H" pedir-off
+          sleep 20
+          if sudo -n "$H" off; then echo "off passou 20 s depois do pedido"; exit 1; fi
+          sleep 36
+          sudo -n "$H" off
+          if grep -q zen /etc/hosts; then echo "o bloco ficou no hosts"; exit 1; fi
+      - name: desinstalador deixa o Mac limpo
+        run: |
+          sudo -n /Library/PrivilegedHelperTools/zen-hosts on tiktok.com
+          ./desinstalar.sh
+          if pgrep -x Zen; then echo "o app continua aberto"; exit 1; fi
+          if grep -q zen /etc/hosts; then echo "o bloco ficou no hosts"; exit 1; fi
+          for f in /etc/sudoers.d/zen /Library/PrivilegedHelperTools/zen-hosts \
+                   "$HOME/Applications/Zen.app" "$HOME/Library/LaunchAgents/br.app.flint.zen.plist"; do
+            if [ -e "$f" ]; then echo "sobrou $f"; exit 1; fi
+          done
+          sudo visudo -c   # o sudo do Mac segue íntegro
+      - name: retratos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: retratos-${{ matrix.os }}
+          path: ${{ runner.temp }}/retratos
+          if-no-files-found: ignore
