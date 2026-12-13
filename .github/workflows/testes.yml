@@ -43,8 +43,10 @@ jobs:
         env:
           ZEN_AJUDANTE: ${{ runner.temp }}\zen\zen-hosts.exe
         run: node --test testes/ajudante.test.js
-      - name: núcleo
-        run: npm test
+      - name: núcleo (o ajudante já passou acima, contra o .exe)
+        env:
+          TZ: America/Sao_Paulo
+        run: node --test (Get-ChildItem testes\*.test.js | Where-Object Name -ne 'ajudante.test.js').FullName
       - name: bloqueio de verdade no hosts do Windows
         run: |
           $H = "$env:RUNNER_TEMP\zen\zen-hosts.exe"
